@@ -1,4 +1,13 @@
 <picture>
+  <source media="(prefers-color-scheme: light)" srcset="./assets/metro-about-light.svg" />
+  <img src="./assets/metro-about-dark.svg" width="100%" alt="Ayush Raj (@toffee4u) — Full-Stack Developer from Bihar, India" />
+</picture>
+
+<p align="center">
+  <a href="https://github.com/toffee4u">GitHub</a> · <a href="mailto:toffee4uuh@gmail.com">toffee4uuh@gmail.com</a> · Telegram / Discord: <code>@soloo_enough</code>
+</p>
+
+<picture>
   <source media="(prefers-color-scheme: light)" srcset="./assets/metro-map-light.svg" />
   <img src="./assets/metro-map-dark.svg" width="100%" alt="Ayush Raj (@toffee4u) repositories and builds as a metro map, one line per language" />
 </picture>
@@ -8,15 +17,6 @@
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="./assets/metro-log-light.svg" />
   <img src="./assets/metro-log-dark.svg" width="100%" alt="Full-year 2026 and 2025 contribution timetables across all 12 months (7,916 total contributions)" />
-</picture>
-
-<a href="https://github.com/toffee4u">GitHub</a> · <a href="mailto:toffee4uuh@gmail.com">Email</a> · Telegram / Discord: <code>@soloo_enough</code>
-
-<sub>Commit Metro · every line is a language, every stop a project</sub>
-
-<picture>
-  <source media="(prefers-color-scheme: light)" srcset="./assets/metro-about-light.svg" />
-  <img src="./assets/metro-about-dark.svg" width="100%" alt="About Ayush Raj: Full-Stack Developer from Bihar, India" />
 </picture>
 
 <!-- METRO-CARDS:START -->
@@ -34,54 +34,18 @@
   <img src="./assets/metro-stack-dark.svg" width="100%" alt="Languages breakdown across @toffee4u repositories" />
 </picture>
 
----
-
-### 🌟 Ayush Raj — Full-Stack Developer
-
-⚡ 18 y/o | 🚀 Web Dev | 🇮🇳 Bihar, India
-
-#### 👋 About Me
-
-- 👨‍💻 **Full-Stack Developer**
-- 🎯 Builds **Web Apps • Bots • APIs**
-- 📌 **Bihar, India**
-- 💡 Love modern UI, performance & automation
-- 🚀 Exploring **ML, Cloud + AI integrations**
-
-#### 🛠️ Tech Stack
-
-**Frontend**
-<br />
 <picture>
-  <source media="(prefers-color-scheme: light)" srcset="https://skillicons.dev/icons?i=html,css,tailwind,js,ts,react,nextjs&theme=light" />
-  <img src="https://skillicons.dev/icons?i=html,css,tailwind,js,ts,react,nextjs&theme=dark" alt="Frontend: HTML, CSS, Tailwind, JavaScript, TypeScript, React, Next.js" />
+  <source media="(prefers-color-scheme: light)" srcset="./assets/metro-toolbox-light.svg" />
+  <img src="./assets/metro-toolbox-dark.svg" width="100%" alt="Tech Stack: Frontend (HTML, CSS, Tailwind, JS, TS, React, Next.js), Backend (Node.js, PHP, Python, Express), Databases (PostgreSQL, MySQL, SQLite), Tools (Git, GitHub, Postman, Vercel, Linux, Docker)" />
 </picture>
 
-**Backend**
-<br />
 <picture>
-  <source media="(prefers-color-scheme: light)" srcset="https://skillicons.dev/icons?i=nodejs,php,py,express&theme=light" />
-  <img src="https://skillicons.dev/icons?i=nodejs,php,py,express&theme=dark" alt="Backend: Node.js, PHP, Python, Express" />
+  <source media="(prefers-color-scheme: light)" srcset="./assets/metro-connect-light.svg" />
+  <img src="./assets/metro-connect-dark.svg" width="100%" alt="About Ayush Raj & Reach Me: @soloo_enough, toffee4uuh@gmail.com, github.com/toffee4u" />
 </picture>
 
-**Databases**
-<br />
-<picture>
-  <source media="(prefers-color-scheme: light)" srcset="https://skillicons.dev/icons?i=postgres,mysql,sqlite&theme=light" />
-  <img src="https://skillicons.dev/icons?i=postgres,mysql,sqlite&theme=dark" alt="Databases: PostgreSQL, MySQL, SQLite" />
-</picture>
-
-**Tools**
-<br />
-<picture>
-  <source media="(prefers-color-scheme: light)" srcset="https://skillicons.dev/icons?i=git,github,postman,vercel,linux,docker&theme=light" />
-  <img src="https://skillicons.dev/icons?i=git,github,postman,vercel,linux,docker&theme=dark" alt="Tools: Git, GitHub, Postman, Vercel, Linux, Docker" />
-</picture>
-
-#### 📫 Reach Me
-
-- **Telegram / Discord:** `@soloo_enough`
-- **Email:** [toffee4uuh@gmail.com](mailto:toffee4uuh@gmail.com)
-- **GitHub:** [github.com/toffee4u](https://github.com/toffee4u)
-
-<p align="center">⭐ <strong>If you like my work, consider giving a star!</strong></p>
+<p align="center">
+  <a href="https://github.com/toffee4u">GitHub</a> · <a href="mailto:toffee4uuh@gmail.com">Email</a> · Telegram / Discord: <code>@soloo_enough</code>
+  <br />
+  <sub>⭐ <strong>If you like my work, consider giving a star!</strong></sub>
+</p>

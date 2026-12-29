@@ -34,8 +34,24 @@ USERNAME = "toffee4u"
 DISPLAY_NAME = "Ayush Raj"
 TAGLINE = "18 y/o · Full-Stack Developer · Bihar, India"
 BIO_LINES = [
-    "Full-Stack Developer building Web Apps, Bots & APIs.",
-    "Loves modern UI, performance & ML + AI integrations.",
+    "Full-Stack Developer — Web Apps · Bots · APIs",
+    "Focus: Modern UI, performance & automation",
+    "Exploring: ML, Cloud + AI integrations",
+]
+
+TECH_STACK = [
+    ("FRONTEND", "primary", ["HTML", "CSS", "Tailwind", "JavaScript", "TypeScript", "React", "Next.js"]),
+    ("BACKEND", "accent", ["Node.js", "PHP", "Python", "Express"]),
+    ("DATABASES", "orange", ["PostgreSQL", "MySQL", "SQLite"]),
+    ("TOOLS", "purple", ["Git", "GitHub", "Postman", "Vercel", "Linux", "Docker"]),
+]
+
+ABOUT_BULLETS = [
+    "Full-Stack Developer (18 y/o)",
+    "Builds Web Apps • Bots • APIs",
+    "Based in Bihar, India",
+    "Love modern UI, performance & automation",
+    "Exploring ML, Cloud + AI integrations",
 ]
 
 FONT_SANS = "-apple-system,BlinkMacSystemFont,'Segoe UI','Helvetica Neue',sans-serif"
@@ -54,6 +70,8 @@ THEMES: dict[str, dict[str, Any]] = {
         "accent": "#3fb950",
         "primary": "#3178c6",
         "amber": "#d29922",
+        "orange": "#DA5B0B",
+        "purple": "#8957e5",
         "train_fill": "#f0f6fc",
         "heatmap": ["#151b23", "#163659", "#22548b", "#3178c6", "#79a7da"],
         "langs": {
@@ -80,6 +98,8 @@ THEMES: dict[str, dict[str, Any]] = {
         "accent": "#1a7f37",
         "primary": "#3178c6",
         "amber": "#9a6700",
+        "orange": "#DA5B0B",
+        "purple": "#663399",
         "train_fill": "#1f2328",
         "heatmap": ["#f6f8fa", "#ccddf1", "#8eb5e0", "#3178c6", "#22548b"],
         "langs": {
@@ -1058,26 +1078,114 @@ def render_metro_about(data: dict[str, Any], mode: str) -> str:
     else:
         repo_summary = f"{pub} public repos · {c['all_time_private']:,} private contribs"
 
-    meta_line = f"Bihar, India  ·  18 y/o  ·  {followers} followers  ·  {repo_summary}  ·  {c['all_time_total']:,} total"
-    aria = f"About {DISPLAY_NAME} ({USERNAME}): {BIO_LINES[0]} {BIO_LINES[1]}"
+    meta_line = f"Bihar, India · {followers} followers · {repo_summary} · {c['all_time_total']:,} contribs"
+    aria = f"About {DISPLAY_NAME} ({USERNAME}): {' '.join(BIO_LINES)}"
 
     return (
         f'<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" '
-        f'width="880" height="236" viewBox="0 0 880 236" role="img" aria-label="{esc(aria)}">'
+        f'width="880" height="266" viewBox="0 0 880 266" role="img" aria-label="{esc(aria)}">'
         f'<style>@media (prefers-reduced-motion: reduce){{*{{animation:none!important}}}}</style>'
-        f'<rect x=".5" y=".5" width="879" height="235" rx="16" fill="{t["card"]}" stroke="{t["border"]}"/>'
+        f'<rect x=".5" y=".5" width="879" height="265" rx="16" fill="{t["card"]}" stroke="{t["border"]}"/>'
         f'<rect x="0" y="0" width="880" height="10" rx="5" fill="{t["primary"]}"/>'
         f'<circle cx="47" cy="47" r="11" fill="{t["primary"]}"/>'
         f'<text x="47" y="51" text-anchor="middle" font-family="{FONT_SANS}" font-size="12" font-weight="800" fill="#ffffff">M</text>'
-        f'<text x="66" y="52" font-family="{FONT_SANS}" font-size="13" font-weight="800" letter-spacing=".04em" fill="{t["text"]}">Interchange</text>'
-        f'<text x="36" y="102" font-family="{FONT_SANS}" font-size="30" font-weight="800" letter-spacing="-.02em" fill="{t["text"]}">{esc(DISPLAY_NAME)}</text>'
-        f'<text x="206" y="99" font-family="{FONT_MONO}" font-size="13" font-weight="700" fill="{t["accent"]}">@{esc(USERNAME)}</text>'
-        f'<defs><clipPath id="av-metro"><circle cx="782" cy="123" r="62"/></clipPath></defs>'
-        f'<image href="{data["avatar_uri"]}" x="720" y="61" width="124" height="124" preserveAspectRatio="xMidYMid slice" clip-path="url(#av-metro)"/>'
-        f'<circle cx="782" cy="123" r="64" fill="none" stroke="{t["primary"]}" stroke-width="4"/>'
-        f'<text x="36" y="138" font-family="{FONT_SANS}" font-size="16.5" fill="{t["text"]}" fill-opacity=".88">{esc(BIO_LINES[0])}</text>'
-        f'<text x="36" y="162" font-family="{FONT_SANS}" font-size="16.5" fill="{t["text"]}" fill-opacity=".88">{esc(BIO_LINES[1])}</text>'
-        f'<text x="36" y="196" font-family="{FONT_MONO}" font-size="12" fill="{t["muted"]}">{esc(meta_line)}</text>'
+        f'<text x="66" y="52" font-family="{FONT_SANS}" font-size="13" font-weight="800" letter-spacing=".04em" fill="{t["text"]}">Interchange · Profile</text>'
+        f'<text x="844" y="52" text-anchor="end" font-family="{FONT_MONO}" font-size="12" font-weight="700" fill="{t["accent"]}">18 y/o · Web Dev · Bihar, India</text>'
+        f'<text x="36" y="98" font-family="{FONT_SANS}" font-size="30" font-weight="800" letter-spacing="-.02em" fill="{t["text"]}">{esc(DISPLAY_NAME)}</text>'
+        f'<text x="202" y="95" font-family="{FONT_MONO}" font-size="13" font-weight="700" fill="{t["accent"]}">@{esc(USERNAME)}</text>'
+        f'<defs><clipPath id="av-metro"><circle cx="782" cy="148" r="62"/></clipPath></defs>'
+        f'<image href="{data["avatar_uri"]}" x="720" y="86" width="124" height="124" preserveAspectRatio="xMidYMid slice" clip-path="url(#av-metro)"/>'
+        f'<circle cx="782" cy="148" r="64" fill="none" stroke="{t["primary"]}" stroke-width="4"/>'
+        f'<text x="36" y="130" font-family="{FONT_SANS}" font-size="16" font-weight="600" fill="{t["text"]}">{esc(BIO_LINES[0])}</text>'
+        f'<text x="36" y="158" font-family="{FONT_SANS}" font-size="14.5" fill="{t["text"]}" fill-opacity=".84">{esc(BIO_LINES[1])}</text>'
+        f'<text x="36" y="182" font-family="{FONT_SANS}" font-size="14.5" fill="{t["text"]}" fill-opacity=".84">{esc(BIO_LINES[2])}</text>'
+        f'<line x1="36" y1="205" x2="688" y2="205" stroke="{t["border"]}" stroke-width="1"/>'
+        f'<text x="36" y="232" font-family="{FONT_MONO}" font-size="12" fill="{t["muted"]}">{esc(meta_line)}</text>'
+        f'</svg>'
+    )
+
+
+def render_metro_toolbox(mode: str) -> str:
+    t = THEMES[mode]
+    rows_svg = []
+    total_items = sum(len(items) for _, _, items in TECH_STACK)
+
+    for idx, (cat, color_key, items) in enumerate(TECH_STACK):
+        y = 112 + idx * 50
+        color = t[color_key]
+        rows_svg.append(
+            f'<line x1="142" y1="{y}" x2="844" y2="{y}" stroke="{color}" stroke-width="4" stroke-linecap="round" stroke-opacity=".55"/>'
+            f'<rect x="36" y="{y - 13}" width="108" height="26" rx="13" fill="{color}"/>'
+            f'<text x="90" y="{y + 4}" text-anchor="middle" font-family="{FONT_MONO}" font-size="11" font-weight="700" fill="#ffffff">{esc(cat)}</text>'
+        )
+        cx = 160
+        for item in items:
+            w = max(48, round(len(item) * 7.6 + 26))
+            rows_svg.append(
+                f'<rect x="{cx}" y="{y - 14}" width="{w}" height="28" rx="14" fill="{t["bg"]}" stroke="{color}" stroke-width="2"/>'
+                f'<circle cx="{cx + 12}" cy="{y}" r="3.5" fill="{color}"/>'
+                f'<text x="{cx + 21}" y="{y + 4}" font-family="{FONT_SANS}" font-size="12" font-weight="600" fill="{t["text"]}">{esc(item)}</text>'
+            )
+            cx += w + 9
+
+    aria = "Full-Stack Tech Stack: Frontend, Backend, Databases, and Tools"
+    return (
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="880" height="304" viewBox="0 0 880 304" '
+        f'role="img" aria-label="{esc(aria)}">'
+        f'<rect x=".5" y=".5" width="879" height="303" rx="16" fill="{t["card"]}" stroke="{t["border"]}"/>'
+        f'<rect x="0" y="0" width="880" height="10" rx="5" fill="{t["primary"]}"/>'
+        f'<circle cx="47" cy="47" r="11" fill="{t["primary"]}"/>'
+        f'<text x="47" y="51" text-anchor="middle" font-family="{FONT_SANS}" font-size="12" font-weight="800" fill="#ffffff">M</text>'
+        f'<text x="66" y="52" font-family="{FONT_SANS}" font-size="13" font-weight="800" letter-spacing=".04em" fill="{t["text"]}">Transit Stack · Tech Toolbox</text>'
+        f'<text x="844" y="52" text-anchor="end" font-family="{FONT_MONO}" font-size="12" fill="{t["muted"]}">{total_items} technologies · 4 lines</text>'
+        f'<line x1="36" y1="72" x2="844" y2="72" stroke="{t["border"]}" stroke-width="1"/>'
+        f'{"".join(rows_svg)}'
+        f'</svg>'
+    )
+
+
+def render_metro_connect(mode: str) -> str:
+    t = THEMES[mode]
+    about_svg = []
+    for idx, line in enumerate(ABOUT_BULLETS):
+        y = 124 + idx * 26
+        dot_color = t["accent"] if idx % 2 == 0 else t["primary"]
+        about_svg.append(
+            f'<circle cx="42" cy="{y - 4}" r="4" fill="{dot_color}"/>'
+            f'<text x="58" y="{y}" font-family="{FONT_SANS}" font-size="14" fill="{t["text"]}" fill-opacity=".9">{esc(line)}</text>'
+        )
+
+    contacts = [
+        ("TG / DC", "@soloo_enough", t["primary"]),
+        ("EMAIL", "toffee4uuh@gmail.com", t["orange"]),
+        ("GITHUB", f"github.com/{USERNAME}", t["accent"]),
+    ]
+    contact_svg = []
+    for idx, (tag, val, col) in enumerate(contacts):
+        y = 112 + idx * 42
+        contact_svg.append(
+            f'<rect x="528" y="{y}" width="316" height="32" rx="8" fill="{t["bg"]}" stroke="{t["border"]}"/>'
+            f'<rect x="536" y="{y + 7}" width="64" height="18" rx="5" fill="{col}" fill-opacity=".2" stroke="{col}" stroke-width="1"/>'
+            f'<text x="568" y="{y + 20}" text-anchor="middle" font-family="{FONT_MONO}" font-size="10" font-weight="700" fill="{col}">{esc(tag)}</text>'
+            f'<text x="612" y="{y + 21}" font-family="{FONT_MONO}" font-size="12.5" font-weight="600" fill="{t["text"]}">{esc(val)}</text>'
+        )
+
+    aria = f"About {DISPLAY_NAME} and Reach Me: @soloo_enough, toffee4uuh@gmail.com, github.com/{USERNAME}"
+    return (
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="880" height="254" viewBox="0 0 880 254" '
+        f'role="img" aria-label="{esc(aria)}">'
+        f'<rect x=".5" y=".5" width="879" height="253" rx="16" fill="{t["card"]}" stroke="{t["border"]}"/>'
+        f'<rect x="0" y="0" width="880" height="10" rx="5" fill="{t["accent"]}"/>'
+        f'<circle cx="47" cy="47" r="11" fill="{t["accent"]}"/>'
+        f'<text x="47" y="51" text-anchor="middle" font-family="{FONT_SANS}" font-size="12" font-weight="800" fill="#ffffff">M</text>'
+        f'<text x="66" y="52" font-family="{FONT_SANS}" font-size="13" font-weight="800" letter-spacing=".04em" fill="{t["text"]}">Station Info · About &amp; Reach Me</text>'
+        f'<text x="844" y="52" text-anchor="end" font-family="{FONT_MONO}" font-size="12" fill="{t["muted"]}">Bihar, India · Open to build</text>'
+        f'<line x1="36" y1="72" x2="844" y2="72" stroke="{t["border"]}" stroke-width="1"/>'
+        f'<text x="36" y="96" font-family="{FONT_MONO}" font-size="11" letter-spacing=".1em" fill="{t["muted"]}">ABOUT ME</text>'
+        f'{"".join(about_svg)}'
+        f'<line x1="504" y1="84" x2="504" y2="232" stroke="{t["border"]}" stroke-width="1"/>'
+        f'<text x="528" y="96" font-family="{FONT_MONO}" font-size="11" letter-spacing=".1em" fill="{t["muted"]}">REACH ME</text>'
+        f'{"".join(contact_svg)}'
         f'</svg>'
     )
 
@@ -1459,6 +1567,8 @@ def write_assets(data: dict[str, Any], out_dir: Path, readme_path: Path | None =
         (out_dir / f"metro-about-{mode}.svg").write_text(render_metro_about(data, mode), encoding="utf-8")
         (out_dir / f"metro-commits-{mode}.svg").write_text(render_metro_commits(data, mode), encoding="utf-8")
         (out_dir / f"metro-stack-{mode}.svg").write_text(render_metro_stack(data, mode), encoding="utf-8")
+        (out_dir / f"metro-toolbox-{mode}.svg").write_text(render_metro_toolbox(mode), encoding="utf-8")
+        (out_dir / f"metro-connect-{mode}.svg").write_text(render_metro_connect(mode), encoding="utf-8")
         for idx, card in enumerate(cards):
             (out_dir / f"metro-card-{idx}-{mode}.svg").write_text(
                 render_station_card(card, idx, mode), encoding="utf-8"
