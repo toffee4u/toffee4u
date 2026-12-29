@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 """Generate dual-theme Commit Metro SVG cards from live GitHub activity.
 
-Pulls:
-1. Public profile, repositories, languages, and commit history via GitHub REST API.
-2. Multi-year (all 12 months) contribution calendars and monthly public vs. private
-   contribution breakdowns from GitHub's contribution timeline.
-3. Full private repo counts, private repo names, private commit messages, and
-   private language bytes automatically when authenticated via --token / GH_TOKEN.
+Features:
+- Auto-discovers all public repositories (and private repos when GH_TOKEN/GITHUB_TOKEN is set).
+- Deeply scans every discovered project repository: description, README summary fallback,
+  package.json/pyproject framework tags, commit counts, latest commits, languages, and
+  theme-aware project screenshots/thumbnails.
+- Dynamically populates Commit Metro lines, dynamic Station Cards (scaling with new repos),
+  12-month multi-year Timetable (including public vs. private breakdown), Service Log,
+  Language Lines, Tech Toolbox, and About/Contact cards.
+- Updates <!-- METRO-CARDS:START --> ... <!-- METRO-CARDS:END --> in README.md cleanly.
 """
 
 from __future__ import annotations
@@ -19,6 +22,7 @@ import io
 import json
 import os
 import re
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -84,6 +88,10 @@ THEMES: dict[str, dict[str, Any]] = {
             "HTML": ("#e34c26", "#ffffff"),
             "PHP": ("#4F5D95", "#ffffff"),
             "Shell": ("#89e051", "#1f2328"),
+            "Go": ("#00ADD8", "#ffffff"),
+            "Rust": ("#dea584", "#1f2328"),
+            "Java": ("#b07219", "#ffffff"),
+            "C++": ("#f34b7d", "#ffffff"),
             "Dockerfile": ("#384d54", "#ffffff"),
         },
     },
@@ -112,6 +120,10 @@ THEMES: dict[str, dict[str, Any]] = {
             "HTML": ("#e34c26", "#ffffff"),
             "PHP": ("#4F5D95", "#ffffff"),
             "Shell": ("#2c7a3f", "#ffffff"),
+            "Go": ("#00ADD8", "#ffffff"),
+            "Rust": ("#9e5b32", "#ffffff"),
+            "Java": ("#b07219", "#ffffff"),
+            "C++": ("#c92a5d", "#ffffff"),
             "Dockerfile": ("#384d54", "#ffffff"),
         },
     },
@@ -246,7 +258,31 @@ LANG_ICON_MAP = {
     "Dockerfile": "docker",
     "PHP": "github",
     "Shell": "github",
+    "Go": "github",
+    "Rust": "github",
+    "Java": "github",
+    "C++": "github",
 }
+
+TECH_HINTS = [
+    ("react", "React"),
+    ("next", "Next.js"),
+    ("vite", "Vite"),
+    ("tailwind", "Tailwind"),
+    ("typescript", "TypeScript"),
+    ("fastapi", "FastAPI"),
+    ("express", "Express"),
+    ("lightgbm", "LightGBM"),
+    ("shap", "SHAP"),
+    ("scikit-learn", "Scikit-learn"),
+    ("torch", "PyTorch"),
+    ("katex", "KaTeX"),
+    ("mermaid", "Mermaid"),
+    ("playwright", "Playwright"),
+    ("vitest", "Vitest"),
+    ("zustand", "Zustand"),
+    ("docker", "Docker"),
+]
 
 
 def esc(text: Any) -> str:
@@ -258,17 +294,34 @@ def http_request(
     token: str | None = None,
     accept: str | None = None,
     extra_headers: dict[str, str] | None = None,
+    retries: int = 3,
 ) -> tuple[bytes, Any]:
-    headers = {"User-Agent": "CommitMetroGenerator/2.1"}
+    headers = {"User-Agent": "CommitMetroGenerator/3.1"}
     if accept:
         headers["Accept"] = accept
     if token:
         headers["Authorization"] = f"Bearer {token}"
     if extra_headers:
         headers.update(extra_headers)
-    req = urllib.request.Request(url, headers=headers)
-    with urllib.request.urlopen(req, timeout=25) as resp:
-        return resp.read(), resp.headers
+    last_err: Exception | None = None
+    for attempt in range(retries):
+        req = urllib.request.Request(url, headers=headers)
+        try:
+            with urllib.request.urlopen(req, timeout=25) as resp:
+                return resp.read(), resp.headers
+        except urllib.error.HTTPError as exc:
+            if exc.code in (429, 500, 502, 503, 504) and attempt < retries - 1:
+                last_err = exc
+                time.sleep(0.8 * (attempt + 1))
+                continue
+            raise
+        except Exception as exc:
+            last_err = exc
+            if attempt < retries - 1:
+                time.sleep(0.8 * (attempt + 1))
+                continue
+            raise
+    raise last_err or RuntimeError(f"Request failed: {url}")
 
 
 def http_get_bytes(
@@ -375,63 +428,71 @@ def parse_year_contributions(username: str, year: int, today_str: str) -> dict[s
     }
 
 
-def fetch_monthly_private_breakdown(username: str, years: list[int], today: date) -> dict[str, Any]:
-    """Fetch public vs. private contribution counts and private events from GitHub's profile timeline."""
+def fetch_monthly_private_breakdown(
+    username: str,
+    years_data: dict[int, dict[str, Any]],
+    today: date,
+) -> dict[str, Any]:
     per_year_private: dict[int, int] = defaultdict(int)
     per_year_public: dict[int, int] = defaultdict(int)
     private_events: list[dict[str, Any]] = []
 
-    for yr in years:
-        for m in range(1, 13):
-            if yr == today.year and m > today.month:
-                continue
-            last_day = calendar.monthrange(yr, m)[1]
-            if yr == today.year and m == today.month:
-                last_day = today.day
-            url = (
-                f"https://github.com/{username}?action=show&controller=profiles"
-                f"&from={yr}-{m:02d}-01&tab=contributions&to={yr}-{m:02d}-{last_day:02d}&user_id={username}"
+    active_months: set[tuple[int, int]] = set()
+    for yr, yd in years_data.items():
+        for d, _, _, _, cnt in yd.get("records", []):
+            if cnt > 0 and d.startswith(f"{yr}-"):
+                active_months.add((yr, int(d[5:7])))
+
+    for yr, m in sorted(active_months):
+        if yr == today.year and m > today.month:
+            continue
+        last_day = calendar.monthrange(yr, m)[1]
+        if yr == today.year and m == today.month:
+            last_day = today.day
+        url = (
+            f"https://github.com/{username}?action=show&controller=profiles"
+            f"&from={yr}-{m:02d}-01&tab=contributions&to={yr}-{m:02d}-{last_day:02d}&user_id={username}"
+        )
+        try:
+            html_text = http_get_bytes(url, extra_headers={"X-Requested-With": "XMLHttpRequest"}).decode("utf-8")
+        except Exception:
+            continue
+
+        idx = html_text.find("Contribution activity")
+        if idx == -1:
+            continue
+        sub = html_text[idx:]
+        end = sub.find("Show more activity")
+        if end != -1:
+            sub = sub[:end]
+        clean = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", sub)).strip()
+
+        priv_match = re.search(
+            r"([\d,]+)\s+contributions?\s+in\s+private\s+repositories(?:\s+([A-Za-z]{3}\s+\d+(?:\s+[–-]\s+[A-Za-z]{3}\s+\d+)?))?",
+            clean,
+        )
+        if priv_match:
+            p_cnt = int(priv_match.group(1).replace(",", ""))
+            date_span = (priv_match.group(2) or f"{MONTH_NAMES[m - 1]}").replace("–", "-")
+            per_year_private[yr] += p_cnt
+            private_events.append(
+                {
+                    "repo": "private",
+                    "private": True,
+                    "sha": "PRIV",
+                    "date": f"{yr}-{m:02d}-{last_day:02d}T23:59:59Z",
+                    "date_label": date_span,
+                    "count": p_cnt,
+                    "message": f"{p_cnt:,} contributions in private repositories",
+                }
             )
-            try:
-                html_text = http_get_bytes(url, extra_headers={"X-Requested-With": "XMLHttpRequest"}).decode("utf-8")
-            except Exception:
-                continue
 
-            idx = html_text.find("Contribution activity")
-            if idx == -1:
-                continue
-            sub = html_text[idx:]
-            end = sub.find("Show more activity")
-            if end != -1:
-                sub = sub[:end]
-            clean = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", sub)).strip()
-
-            priv_match = re.search(
-                r"([\d,]+)\s+contributions?\s+in\s+private\s+repositories(?:\s+([A-Za-z]{3}\s+\d+(?:\s+[–-]\s+[A-Za-z]{3}\s+\d+)?))?",
-                clean,
-            )
-            if priv_match:
-                p_cnt = int(priv_match.group(1).replace(",", ""))
-                date_span = (priv_match.group(2) or f"{MONTH_NAMES[m - 1]}").replace("–", "-")
-                per_year_private[yr] += p_cnt
-                private_events.append(
-                    {
-                        "repo": "private",
-                        "private": True,
-                        "sha": "PRIV",
-                        "date": f"{yr}-{m:02d}-{last_day:02d}T23:59:59Z",
-                        "date_label": date_span,
-                        "count": p_cnt,
-                        "message": f"{p_cnt:,} contributions in private repositories",
-                    }
-                )
-
-            pub_commits = re.search(r"Created\s+([\d,]+)\s+commits?\s+in\s+\d+\s+repositor", clean)
-            if pub_commits:
-                per_year_public[yr] += int(pub_commits.group(1).replace(",", ""))
-            created_repos = re.findall(r"Created\s+(\d+)\s+repositor|First repository", clean)
-            for cr in created_repos:
-                per_year_public[yr] += int(cr) if cr else 1
+        pub_commits = re.search(r"Created\s+([\d,]+)\s+commits?\s+in\s+\d+\s+repositor", clean)
+        if pub_commits:
+            per_year_public[yr] += int(pub_commits.group(1).replace(",", ""))
+        created_repos = re.findall(r"Created\s+(\d+)\s+repositor|First repository", clean)
+        for cr in created_repos:
+            per_year_public[yr] += int(cr) if cr else 1
 
     private_events.sort(key=lambda x: x["date"], reverse=True)
     return {
@@ -482,7 +543,7 @@ def fetch_contributions(username: str) -> dict[str, Any]:
         else:
             break
 
-    breakdown = fetch_monthly_private_breakdown(username, sorted(years_data.keys()), today)
+    breakdown = fetch_monthly_private_breakdown(username, years_data, today)
     per_year_private: dict[int, int] = {}
     per_year_public: dict[int, int] = {}
     for yr, yd in years_data.items():
@@ -526,12 +587,15 @@ def fetch_repo_commit_count(full_name: str, token: str | None) -> int:
         return 0
 
 
-def fetch_atom_commits(full_name: str, repo_name: str) -> list[dict[str, Any]]:
-    url = f"https://github.com/{full_name}/commits/main.atom"
-    try:
-        xml_bytes = http_get_bytes(url)
-    except urllib.error.HTTPError:
-        xml_bytes = http_get_bytes(f"https://github.com/{full_name}/commits/master.atom")
+def fetch_atom_commits(full_name: str, repo_name: str, branch: str = "main") -> list[dict[str, Any]]:
+    for br in (branch, "main", "master"):
+        try:
+            xml_bytes = http_get_bytes(f"https://github.com/{full_name}/commits/{br}.atom")
+            break
+        except urllib.error.HTTPError:
+            continue
+    else:
+        return []
     root = ET.fromstring(xml_bytes)
     ns = {"a": "http://www.w3.org/2005/Atom"}
     out = []
@@ -554,6 +618,156 @@ def fetch_atom_commits(full_name: str, repo_name: str) -> list[dict[str, Any]]:
     return out
 
 
+def fetch_raw_text(full_name: str, branch: str, rel_path: str, token: str | None) -> str | None:
+    try:
+        url = f"https://raw.githubusercontent.com/{full_name}/{branch}/{rel_path.lstrip('/')}"
+        return http_get_bytes(url, token=token).decode("utf-8", errors="replace")
+    except Exception:
+        return None
+
+
+def extract_readme_summary(md: str) -> str:
+    for line in md.splitlines():
+        s = line.strip()
+        if not s or s.startswith(("#", "<", "!", "[", ">", "---", "```", "|")):
+            continue
+        s = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", s)
+        s = re.sub(r"[*_`]+", "", s).strip()
+        if len(s) >= 24:
+            return s
+    return ""
+
+
+def score_image_path(path: str) -> tuple[int, int]:
+    low = path.lower()
+    if not low.endswith((".png", ".jpg", ".jpeg", ".webp")):
+        return (-1, 0)
+    if any(skip in low for skip in ("node_modules", "dist/", "favicon", "apple-touch", "icon-")):
+        return (-1, 0)
+    score = 10
+    for weight, kw in (
+        (60, "workspace"),
+        (55, "dashboard"),
+        (50, "evaluation"),
+        (45, "screenshot"),
+        (40, "preview"),
+        (35, "demo"),
+        (30, "studio"),
+        (25, "banner"),
+        (20, "hero"),
+        (15, "figure"),
+        (10, "example"),
+    ):
+        if kw in low:
+            score += weight
+    return (score, -len(path))
+
+
+def scan_repo_details(repo: dict[str, Any], token: str | None) -> dict[str, Any]:
+    """Deep-scan a discovered repository for summary, stack tags, and dark/light thumbnails."""
+    full_name = repo["full_name"]
+    branch = repo.get("default_branch") or "main"
+    is_private = bool(repo.get("private", False))
+    desc = (repo.get("description") or "").strip()
+
+    readme_txt = fetch_raw_text(full_name, branch, "README.md", token if is_private else None)
+    pkg_txt = fetch_raw_text(full_name, branch, "package.json", token if is_private else None)
+    req_txt = fetch_raw_text(full_name, branch, "requirements.txt", token if is_private else None)
+    pyproj_txt = fetch_raw_text(full_name, branch, "pyproject.toml", token if is_private else None)
+
+    summary = desc
+    if not summary and pkg_txt:
+        try:
+            summary = (json.loads(pkg_txt).get("description") or "").strip()
+        except Exception:
+            pass
+    if not summary and readme_txt:
+        summary = extract_readme_summary(readme_txt)
+    if not summary:
+        summary = "Full-stack build & engineering project."
+
+    # Clean redundant repo-name prefixes like "Lipi — " or "Syght is "
+    for pfx in (f"{repo['name']} — ", f"{repo['name']} - ", f"{repo['name']} is an ", f"{repo['name']} is a ", f"{repo['name']} is "):
+        if summary.lower().startswith(pfx.lower()):
+            summary = summary[len(pfx) :]
+            if summary:
+                summary = summary[0].upper() + summary[1:]
+            break
+
+    # Detect stack tags from dependencies and topics
+    corpus = " ".join(x for x in (pkg_txt, req_txt, pyproj_txt) if x).lower()
+    tags: list[str] = list(repo.get("topics") or [])
+    for key, label in TECH_HINTS:
+        if key in corpus and label not in tags:
+            tags.append(label)
+
+    thumb_dark = None
+    thumb_light = None
+
+    if repo["name"] != USERNAME:
+        tree_paths: list[str] = []
+        try:
+            tree_json, _ = http_get_json(
+                f"https://api.github.com/repos/{full_name}/git/trees/{branch}?recursive=1",
+                token=token,
+            )
+            tree_paths = [item["path"] for item in tree_json.get("tree", []) if item.get("type") == "blob"]
+        except Exception:
+            if readme_txt:
+                tree_paths = re.findall(r'(?:src="|!\[[^\]]*\]\()([^"\)\s]+\.(?:png|jpg|jpeg|webp))', readme_txt, re.I)
+
+        candidates = sorted(
+            [p for p in tree_paths if score_image_path(p)[0] > 0],
+            key=score_image_path,
+            reverse=True,
+        )
+        if candidates:
+            dark_cand = next((c for c in candidates if "dark" in c.lower()), candidates[0])
+            light_cand = next((c for c in candidates if "light" in c.lower()), dark_cand)
+            try:
+                raw_d = http_get_bytes(
+                    f"https://raw.githubusercontent.com/{full_name}/{branch}/{dark_cand.lstrip('/')}",
+                    token=token if is_private else None,
+                )
+                thumb_dark = image_bytes_to_data_uri(raw_d, size=(288, 144), fmt="JPEG")
+            except Exception:
+                pass
+            if light_cand == dark_cand:
+                thumb_light = thumb_dark
+            else:
+                try:
+                    raw_l = http_get_bytes(
+                        f"https://raw.githubusercontent.com/{full_name}/{branch}/{light_cand.lstrip('/')}",
+                        token=token if is_private else None,
+                    )
+                    thumb_light = image_bytes_to_data_uri(raw_l, size=(288, 144), fmt="JPEG")
+                except Exception:
+                    thumb_light = thumb_dark
+
+    return {
+        "summary": summary,
+        "tags": tags[:4],
+        "homepage": (repo.get("homepage") or "").strip(),
+        "thumb_dark": thumb_dark,
+        "thumb_light": thumb_light,
+    }
+
+
+def fetch_all_repos(url: str, token: str | None) -> list[dict[str, Any]]:
+    repos: list[dict[str, Any]] = []
+    page = 1
+    while True:
+        sep = "&" if "?" in url else "?"
+        batch, _ = http_get_json(f"{url}{sep}page={page}", token=token)
+        if not batch:
+            break
+        repos.extend(batch)
+        if len(batch) < 100:
+            break
+        page += 1
+    return [r for r in repos if not r.get("fork")]
+
+
 def fetch_github_data(
     username: str,
     token: str | None = None,
@@ -572,18 +786,18 @@ def fetch_github_data(
         else:
             profile, _ = http_get_json(f"https://api.github.com/users/{username}")
 
-        if authenticated:
-            repos_url = "https://api.github.com/user/repos?visibility=all&affiliation=owner&per_page=100&sort=pushed"
-        else:
-            repos_url = f"https://api.github.com/users/{username}/repos?per_page=100&sort=pushed"
-
-        repos_raw, _ = http_get_json(repos_url, token=token)
-        repos = [r for r in repos_raw if not r.get("fork")]
+        repos_url = (
+            "https://api.github.com/user/repos?visibility=all&affiliation=owner&per_page=100&sort=pushed"
+            if authenticated
+            else f"https://api.github.com/users/{username}/repos?per_page=100&sort=pushed"
+        )
+        repos = fetch_all_repos(repos_url, token=token)
 
         lang_totals: dict[str, int] = defaultdict(int)
         commits_all: list[dict[str, Any]] = []
         repo_commit_counts: dict[str, int] = {}
         repo_langs: dict[str, dict[str, int]] = {}
+        repo_details: dict[str, dict[str, Any]] = {}
 
         for repo in repos:
             full_name = repo["full_name"]
@@ -596,6 +810,7 @@ def fetch_github_data(
                 lang_totals[lang] += int(size)
 
             repo_commit_counts[name] = fetch_repo_commit_count(full_name, token=token)
+            repo_details[name] = scan_repo_details(repo, token=token)
 
             try:
                 commits, _ = http_get_json(
@@ -625,41 +840,24 @@ def fetch_github_data(
         repos = snapshot["repos"]
         repo_langs = snapshot["repo_langs"]
         repo_commit_counts = snapshot["repo_commit_counts"]
+        repo_details = snapshot.get("repo_details") or {
+            r["name"]: scan_repo_details(r, token=None) for r in repos
+        }
         lang_totals = defaultdict(int)
         for langs in repo_langs.values():
             for lang, size in langs.items():
                 lang_totals[lang] += int(size)
         commits_all = []
         for repo in repos:
-            try:
-                commits_all.extend(fetch_atom_commits(repo["full_name"], repo["name"]))
-            except Exception:
-                pass
+            commits_all.extend(
+                fetch_atom_commits(repo["full_name"], repo["name"], repo.get("default_branch", "main"))
+            )
 
     commits_all.sort(key=lambda x: x["date"], reverse=True)
     contributions = fetch_contributions(username)
 
     avatar_raw = http_get_bytes(f"{profile['avatar_url']}&s=200")
     avatar_uri = image_bytes_to_data_uri(avatar_raw, fmt="PNG")
-
-    eval_thumb_uri = None
-    collusion_thumb_uri = None
-    try:
-        eval_raw = http_get_bytes(
-            f"https://raw.githubusercontent.com/{username}/Syght/main/reports/figures/evaluation_dashboard.png",
-            token=token,
-        )
-        eval_thumb_uri = image_bytes_to_data_uri(eval_raw, size=(288, 144), fmt="JPEG")
-    except Exception:
-        pass
-    try:
-        col_raw = http_get_bytes(
-            f"https://raw.githubusercontent.com/{username}/Syght/main/reports/figures/collusion_network_graph.png",
-            token=token,
-        )
-        collusion_thumb_uri = image_bytes_to_data_uri(col_raw, size=(288, 144), fmt="JPEG")
-    except Exception:
-        pass
 
     private_count = None
     if authenticated:
@@ -676,13 +874,12 @@ def fetch_github_data(
         "private_repos": private_count,
         "repos": repos,
         "repo_langs": repo_langs,
+        "repo_details": repo_details,
         "lang_totals": dict(sorted(lang_totals.items(), key=lambda kv: kv[1], reverse=True)),
         "commits": commits_all,
         "repo_commit_counts": repo_commit_counts,
         "contributions": contributions,
         "avatar_uri": avatar_uri,
-        "eval_thumb_uri": eval_thumb_uri,
-        "collusion_thumb_uri": collusion_thumb_uri,
     }
 
 
@@ -718,8 +915,10 @@ def format_ymd_short(ymd: str) -> str:
 
 
 def build_metro_lines(data: dict[str, Any]) -> list[dict[str, Any]]:
+    """Build 4 animated metro lines dynamically from all discovered repositories & languages."""
     repos = data["repos"]
-    private_repos = [r for r in repos if r.get("private")]
+    repo_langs = data["repo_langs"]
+    repo_details = data["repo_details"]
     priv_total = data["contributions"]["all_time_private"]
 
     slots = [
@@ -728,7 +927,7 @@ def build_metro_lines(data: dict[str, Any]) -> list[dict[str, Any]]:
             "dur": "9s",
             "delay": "0s",
             "tbegin": "1.5s",
-            "left": [(195, 110, True, 0.80), (252, 110, False, 0.90)],
+            "left": [(195, 110, True, 0.80), (255, 110, False, 0.90)],
             "right": [(575, 230, False, 1.02), (680, 230, True, 1.12), (785, 230, False, 1.22)],
         },
         {
@@ -753,99 +952,100 @@ def build_metro_lines(data: dict[str, Any]) -> list[dict[str, Any]]:
             "delay": "0.75s",
             "tbegin": "3.3s",
             "left": [(212, 440, True, 1.32)],
-            "right": [(615, 310, True, 1.42), (750, 310, False, 1.50)],
+            "right": [(615, 310, True, 1.42), (755, 310, False, 1.50)],
         },
     ]
 
-    if len(repos) >= 4 or private_repos:
-        by_lang: dict[str, list[dict[str, Any]]] = defaultdict(list)
-        for r in sorted(repos, key=lambda x: data["repo_commit_counts"].get(x["name"], 0), reverse=True):
-            lang = r.get("language") or "Markdown"
-            by_lang[lang].append(r)
+    # Pick top 4 languages across all repos (excluding CSS/HTML noise unless needed)
+    major_langs = [
+        lg for lg in data["lang_totals"] if lg not in {"CSS", "HTML"}
+    ] + [lg for lg in data["lang_totals"] if lg in {"CSS", "HTML"}]
+    for fallback in ("Python", "JavaScript", "TypeScript", "Markdown"):
+        if len(major_langs) < 4 and fallback not in major_langs:
+            major_langs.append(fallback)
+    top_langs = major_langs[:4]
 
-        ordered_langs = sorted(
-            by_lang.keys(),
-            key=lambda lg: (data["lang_totals"].get(lg, 0), len(by_lang[lg])),
-            reverse=True,
-        )[:4]
+    # Sort repos by commit activity & recency so flagship builds come first
+    ranked_repos = sorted(
+        repos,
+        key=lambda r: (
+            0 if r["name"] == USERNAME else 1,
+            data["repo_commit_counts"].get(r["name"], 0),
+            r.get("pushed_at", ""),
+        ),
+        reverse=True,
+    )
 
-        lines = []
-        for idx, lang in enumerate(ordered_langs):
-            slot = slots[idx]
-            coords = slot["left"] + slot["right"]
-            stops = []
-            for s_idx, r in enumerate(by_lang[lang][: len(coords)]):
-                sx, sy, above, pop_d = coords[s_idx]
-                rname = r["name"]
-                if len(rname) > 15:
-                    rname = rname[:14] + "…"
-                if r.get("private"):
-                    rname = f"priv:{rname}"
-                stops.append((sx, sy, rname, above, pop_d))
-            disp_lbl = "JUPYTER" if lang == "Jupyter Notebook" else lang.upper()
-            lines.append(
-                {
-                    "label": disp_lbl[:11],
-                    "icon": LANG_ICON_MAP.get(lang, "github"),
-                    "lang": lang,
-                    "path": slot["path"],
-                    "dur": slot["dur"],
-                    "delay": slot["delay"],
-                    "tbegin": slot["tbegin"],
-                    "stops": stops,
-                }
-            )
-        return lines
+    lines = []
+    used_extras: set[str] = set()
+    for idx, lang in enumerate(top_langs):
+        slot = slots[idx]
+        coords = slot["left"] + slot["right"]
 
-    priv_stop = f"private ({priv_total:,})" if priv_total > 0 else "private_builds"
-    return [
-        {
-            "label": "PYTHON",
-            "icon": "python",
-            "lang": "Python",
-            **{k: slots[0][k] for k in ("path", "dur", "delay", "tbegin")},
-            "stops": [
-                (195, 110, "Syght", True, 0.80),
-                (252, 110, "preauth_api", False, 0.90),
-                (575, 230, "ml_pipeline", False, 1.02),
-                (680, 230, "shap_audit", True, 1.12),
-                (785, 230, "pytest_suite", False, 1.22),
-            ],
-        },
-        {
-            "label": "JAVASCRIPT",
-            "icon": "javascript",
-            "lang": "JavaScript",
-            **{k: slots[1][k] for k in ("path", "dur", "delay", "tbegin")},
-            "stops": [
-                (235, 170, "react_dashboard", False, 0.98),
-                (635, 150, "collusion_graph", False, 1.10),
-                (765, 150, "dataset_studio", True, 1.20),
-            ],
-        },
-        {
-            "label": "JUPYTER",
-            "icon": "jupyter",
-            "lang": "Jupyter Notebook",
-            **{k: slots[2][k] for k in ("path", "dur", "delay", "tbegin")},
-            "stops": [
-                (240, 380, "syllabus_nb", True, 1.16),
-                (640, 390, "model_training", False, 1.28),
-                (770, 390, "colab_studio", True, 1.38),
-            ],
-        },
-        {
-            "label": "MARKDOWN",
-            "icon": "markdown",
-            "lang": "Markdown",
-            **{k: slots[3][k] for k in ("path", "dur", "delay", "tbegin")},
-            "stops": [
-                (212, 440, USERNAME, True, 1.32),
-                (615, 310, "syght_docs", True, 1.42),
-                (755, 310, priv_stop, False, 1.50),
-            ],
-        },
-    ]
+        # Repos that meaningfully use this language (>8% of repo bytes or primary language)
+        matching: list[str] = []
+        for r in ranked_repos:
+            rname = r["name"]
+            rlangs = repo_langs.get(rname, {})
+            rtot = sum(rlangs.values()) or 1
+            share = rlangs.get(lang, 0) / rtot
+            if r.get("language") == lang or share >= 0.08 or (lang == "Markdown" and rname == USERNAME):
+                lbl = f"priv:{rname}" if r.get("private") else rname
+                if len(lbl) > 15:
+                    lbl = lbl[:14] + "…"
+                if lbl not in matching:
+                    matching.append(lbl)
+
+        # Pad remaining line stations with unique auto-detected tags from primary/major repos
+        extras: list[str] = []
+        for r in ranked_repos:
+            if len(matching) + len(extras) >= len(coords):
+                break
+            rname = r["name"]
+            rlangs = repo_langs.get(rname, {})
+            rtot = sum(rlangs.values()) or 1
+            share = rlangs.get(lang, 0) / rtot
+            if r.get("language") == lang or share >= 0.15:
+                for tag in repo_details.get(rname, {}).get("tags", []):
+                    if len(matching) + len(extras) >= len(coords):
+                        break
+                    t_lbl = tag.lower().replace(" ", "_")
+                    if t_lbl == lang.lower().replace(" ", "_"):
+                        continue
+                    if t_lbl not in matching and t_lbl not in extras and t_lbl not in used_extras:
+                        extras.append(t_lbl)
+                        used_extras.add(t_lbl)
+        if idx == 3 and not data["authenticated"] and priv_total > 0:
+            if len(matching) + len(extras) >= len(coords) and extras:
+                extras[-1] = f"private ({priv_total:,})"
+            else:
+                extras.append(f"private ({priv_total:,})")
+        if len(matching) + len(extras) < 2 and idx == 3 and USERNAME not in matching:
+            extras.append(USERNAME)
+
+        station_names = (matching + extras)[: len(coords)]
+        if not station_names:
+            station_names = [USERNAME]
+
+        stops = []
+        for s_idx, sname in enumerate(station_names):
+            sx, sy, above, pop_d = coords[s_idx]
+            stops.append((sx, sy, sname, above, pop_d))
+
+        disp_lbl = "JUPYTER" if lang == "Jupyter Notebook" else lang.upper()
+        lines.append(
+            {
+                "label": disp_lbl[:11],
+                "icon": LANG_ICON_MAP.get(lang, "github"),
+                "lang": lang,
+                "path": slot["path"],
+                "dur": slot["dur"],
+                "delay": slot["delay"],
+                "tbegin": slot["tbegin"],
+                "stops": stops,
+            }
+        )
+    return lines
 
 
 def render_metro_map(data: dict[str, Any], mode: str) -> str:
@@ -929,8 +1129,9 @@ def render_year_heatmap_block(
     y_header: int,
     base_delay: float,
 ) -> str:
-    cols = min(53, yd["cols"])
-    grid = yd["grid"]
+    cols = min(53, int(yd.get("cols", 53)))
+    grid = yd.get("grid", {})
+    month_cols = yd.get("month_cols", {})
     y_months = y_header + 22
     y_grid = y_header + 31
 
@@ -940,8 +1141,8 @@ def render_year_heatmap_block(
     ]
 
     for m_num in range(1, 13):
-        if m_num in yd["month_cols"]:
-            col = yd["month_cols"][m_num]
+        if m_num in month_cols:
+            col = month_cols[m_num]
             mx = 44 + col * 15
             parts.append(
                 f'<text x="{mx}" y="{y_months}" font-family="{FONT_MONO}" font-size="10.5" fill="{t["muted"]}">{MONTH_NAMES[m_num - 1]}</text>'
@@ -1001,7 +1202,7 @@ def render_metro_log(data: dict[str, Any], mode: str) -> str:
 
     cur_sub = f"{cur_priv:,} private · {cur_pub:,} public · {cur_active}d active"
     if cur_peak_val > 0:
-        cur_sub += f" · peak {cur_peak_val} ({format_ymd_short(cur_peak_date).replace(', 2026', '')})"
+        cur_sub += f" · peak {cur_peak_val} ({format_ymd_short(cur_peak_date).replace(f', {cur_yr}', '')})"
 
     prev_sub = f"{prev_priv:,} private · {prev_pub:,} public · {prev_active}d active · {prev_streak}d streak"
 
@@ -1190,25 +1391,32 @@ def render_metro_connect(mode: str) -> str:
     )
 
 
-def build_vector_thumb(kind: str, t: dict[str, Any], accent: str) -> str:
-    if kind == "fastapi":
-        return (
-            f'<rect x="260" y="78" width="144" height="72" rx="8" fill="{t["bg"]}"/>'
-            f'<circle cx="276" cy="98" r="4.5" fill="{t["accent"]}"/>'
-            f'<text x="287" y="102" font-family="{FONT_MONO}" font-size="10.5" font-weight="700" fill="{t["text"]}">POST /preauth</text>'
-            f'<rect x="272" y="114" width="120" height="8" rx="4" fill="{t["track"]}"/>'
-            f'<rect x="272" y="114" width="98" height="8" rx="4" fill="{accent}"/>'
-            f'<text x="332" y="138" text-anchor="middle" font-family="{FONT_MONO}" font-size="9.5" fill="{t["muted"]}">&lt;5ms · SHAP · LGBM</text>'
-        )
+def build_vector_thumb(card: dict[str, Any], t: dict[str, Any], accent: str) -> str:
+    kind = card.get("thumb_kind", "metro")
     if kind == "private":
+        priv_pct = card.get("priv_pct", 0)
+        priv_sub = card.get("priv_sub", "")
+        bar_w = max(12, round(120 * (priv_pct / 100.0)))
         return (
             f'<rect x="260" y="78" width="144" height="72" rx="8" fill="{t["bg"]}"/>'
             f'<rect x="272" y="88" width="56" height="16" rx="4" fill="{accent}" fill-opacity=".22" stroke="{accent}" stroke-width="1"/>'
             f'<text x="300" y="99" text-anchor="middle" font-family="{FONT_MONO}" font-size="9" font-weight="700" fill="{accent}">PRIVATE</text>'
-            f'<text x="394" y="99" text-anchor="end" font-family="{FONT_MONO}" font-size="9.5" font-weight="700" fill="{t["accent"]}">95.7%</text>'
+            f'<text x="392" y="99" text-anchor="end" font-family="{FONT_MONO}" font-size="9.5" font-weight="700" fill="{t["accent"]}">{priv_pct}%</text>'
             f'<rect x="272" y="114" width="120" height="7" rx="3.5" fill="{t["track"]}"/>'
-            f'<rect x="272" y="114" width="114" height="7" rx="3.5" fill="{accent}"/>'
-            f'<text x="332" y="138" text-anchor="middle" font-family="{FONT_MONO}" font-size="9.5" fill="{t["muted"]}">2025: 5.4k · 2026: 1.5k</text>'
+            f'<rect x="272" y="114" width="{bar_w}" height="7" rx="3.5" fill="{accent}"/>'
+            f'<text x="332" y="138" text-anchor="middle" font-family="{FONT_MONO}" font-size="9.5" fill="{t["muted"]}">{esc(priv_sub)}</text>'
+        )
+    tags = card.get("tags") or []
+    if tags:
+        top_txt = " · ".join(tags[:2])[:18]
+        bot_txt = (card.get("homepage") or "").replace("https://", "").rstrip("/")[:20] or (" · ".join(tags[2:4])[:18] or "GitHub Repo")
+        return (
+            f'<rect x="260" y="78" width="144" height="72" rx="8" fill="{t["bg"]}"/>'
+            f'<circle cx="276" cy="98" r="4.5" fill="{t["accent"]}"/>'
+            f'<text x="287" y="102" font-family="{FONT_MONO}" font-size="10" font-weight="700" fill="{t["text"]}">{esc(top_txt)}</text>'
+            f'<rect x="272" y="114" width="120" height="7" rx="3.5" fill="{t["track"]}"/>'
+            f'<rect x="272" y="114" width="96" height="7" rx="3.5" fill="{accent}"/>'
+            f'<text x="332" y="138" text-anchor="middle" font-family="{FONT_MONO}" font-size="9.5" fill="{t["muted"]}">{esc(bot_txt)}</text>'
         )
     return (
         f'<rect x="260" y="78" width="144" height="72" rx="8" fill="{t["bg"]}"/>'
@@ -1229,25 +1437,30 @@ def render_station_card(card: dict[str, Any], idx: int, mode: str) -> str:
     icon_key = LANG_ICON_MAP.get(card["lang"], "github")
     sym = symbol_def(icon_key)
 
-    if card.get("image_uri"):
+    img_uri = card.get(f"image_{mode}") or card.get("image_uri")
+    if img_uri:
         thumb = (
             f'<defs><clipPath id="pic-metro-{idx}"><rect x="260" y="78" width="144" height="72" rx="8"/></clipPath></defs>'
-            f'<image href="{card["image_uri"]}" x="260" y="78" width="144" height="72" '
+            f'<image href="{img_uri}" x="260" y="78" width="144" height="72" '
             f'preserveAspectRatio="xMidYMid slice" clip-path="url(#pic-metro-{idx})"/>'
         )
     else:
-        thumb = build_vector_thumb(card["thumb_kind"], t, accent)
+        thumb = build_vector_thumb(card, t, accent)
 
     priv_badge = ""
     if card.get("private"):
         priv_badge = (
-            f'<rect x="132" y="34" width="58" height="17" rx="8.5" fill="{t["amber"]}" fill-opacity=".18" stroke="{t["amber"]}"/>'
-            f'<text x="161" y="46" text-anchor="middle" font-family="{FONT_MONO}" font-size="9.5" font-weight="700" fill="{t["amber"]}">PRIVATE</text>'
+            f'<rect x="136" y="34" width="58" height="17" rx="8.5" fill="{t["amber"]}" fill-opacity=".18" stroke="{t["amber"]}"/>'
+            f'<text x="165" y="46" text-anchor="middle" font-family="{FONT_MONO}" font-size="9.5" font-weight="700" fill="{t["amber"]}">PRIVATE</text>'
         )
 
     title = card["title"]
     if len(title) > 20:
         title = title[:19] + "…"
+    lang_lbl = card["lang_label"]
+    lang_text_w = round(len(lang_lbl) * 7.3)
+    badge_x = 404 - lang_text_w - 23
+
     aria = f"{title}: {card['line1']} {card['line2']}"
     return (
         f'<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" '
@@ -1257,7 +1470,7 @@ def render_station_card(card: dict[str, Any], idx: int, mode: str) -> str:
         f'<rect x="0" y="0" width="430" height="10" rx="5" fill="{accent}"/>'
         f'<circle cx="41" cy="43" r="11" fill="{accent}"/>'
         f'<text x="41" y="47" text-anchor="middle" font-family="{FONT_SANS}" font-size="12" font-weight="800" fill="{icon_fg}">M</text>'
-        f'<text x="60" y="48" font-family="{FONT_SANS}" font-size="13" font-weight="800" letter-spacing=".04em" fill="{t["text"]}">Station 0{idx + 1}</text>'
+        f'<text x="60" y="48" font-family="{FONT_SANS}" font-size="13" font-weight="800" letter-spacing=".04em" fill="{t["text"]}">Station {idx + 1:02d}</text>'
         f'{priv_badge}'
         f'<circle cx="378" cy="46" r="20" fill="{accent}"/>'
         f'<use href="#lg-{icon_key}" x="366.8" y="34.8" width="22.4" height="22.4" fill="{icon_fg}"/>'
@@ -1267,9 +1480,9 @@ def render_station_card(card: dict[str, Any], idx: int, mode: str) -> str:
         f'<text x="30" y="114" font-family="{FONT_SANS}" font-size="13" fill="{t["text"]}" fill-opacity=".84">{esc(card["line1"])}</text>'
         f'<text x="30" y="133" font-family="{FONT_SANS}" font-size="13" fill="{t["text"]}" fill-opacity=".84">{esc(card["line2"])}</text>'
         f'<text x="30" y="172" font-family="{FONT_MONO}" font-size="12" font-weight="700" fill="{t["muted"]}" xml:space="preserve">{esc(card["stats"])}</text>'
-        f'<rect x="218" y="159" width="17" height="17" rx="3.7" fill="{accent}"/>'
-        f'<use href="#lg-{icon_key}" x="220.9" y="161.9" width="11.2" height="11.2" fill="{icon_fg}"/>'
-        f'<text x="241" y="172" font-family="{FONT_MONO}" font-size="12" font-weight="700" fill="{t["muted"]}">{esc(card["lang_label"])}</text>'
+        f'<rect x="{badge_x}" y="159" width="17" height="17" rx="3.7" fill="{accent}"/>'
+        f'<use href="#lg-{icon_key}" x="{badge_x + 2.9:.1f}" y="161.9" width="11.2" height="11.2" fill="{icon_fg}"/>'
+        f'<text x="404" y="172" text-anchor="end" font-family="{FONT_MONO}" font-size="12" font-weight="700" fill="{t["muted"]}">{esc(lang_lbl)}</text>'
         f'</svg>'
     )
 
@@ -1287,14 +1500,17 @@ def render_metro_commits(data: dict[str, Any], mode: str) -> str:
             f"{c_stats['all_time_private']:,} private contribs"
         )
     else:
-        # Combine real public commits with real private contribution bursts from GitHub timeline
         pub = [
             c for c in data["commits"] if c["message"].lower() not in {"update readme.md", "create readme.md"}
         ]
-        priv_ev = c_stats["private_events"][:4]
-        combined = sorted(priv_ev[:3] + pub[:3], key=lambda x: x["date"], reverse=True)[:5]
+        # Take up to 4 latest public commits across diverse repos + top recent private activity event
+        priv_ev = c_stats["private_events"][:2]
+        combined = sorted(priv_ev[:1] + pub[:4], key=lambda x: x["date"], reverse=True)[:5]
         items = combined
-        right_lbl = f"{c_stats['all_time_private']:,} private · {c_stats['all_time_public']:,} public contribs"
+        right_lbl = (
+            f"{sum(data['repo_commit_counts'].values()):,} public commits · "
+            f"{c_stats['all_time_private']:,} private contribs"
+        )
 
     rows_svg = []
     for idx, c in enumerate(items):
@@ -1321,7 +1537,7 @@ def render_metro_commits(data: dict[str, Any], mode: str) -> str:
             f'</g>'
         )
 
-    aria = f"Service Log: Recent commits and private activity ({right_lbl})"
+    aria = f"Service Log: Public & Private Activity ({right_lbl})"
     return (
         f'<svg xmlns="http://www.w3.org/2000/svg" width="880" height="262" viewBox="0 0 880 262" '
         f'role="img" aria-label="{esc(aria)}">'
@@ -1417,106 +1633,126 @@ def wrap_two_lines(text: str, limit: int = 33) -> tuple[str, str]:
 
 
 def build_station_cards(data: dict[str, Any]) -> list[dict[str, Any]]:
+    """Build even pairs of Station Cards dynamically from all discovered public & private repos."""
     repos = data["repos"]
-    private_repos = [r for r in repos if r.get("private")]
-
-    if len(repos) >= 4 or private_repos:
-        ranked = sorted(
-            repos,
-            key=lambda r: (
-                1 if r["name"] == "Syght" else 0,
-                data["repo_commit_counts"].get(r["name"], 0),
-                int(r.get("stargazers_count", 0)),
-            ),
-            reverse=True,
-        )[:4]
-        cards = []
-        for r in ranked:
-            name = r["name"]
-            lang = r.get("language") or "Markdown"
-            commits = data["repo_commit_counts"].get(name, 0)
-            stars = int(r.get("stargazers_count", 0))
-            forks = int(r.get("forks_count", 0))
-            desc = r.get("description") or (
-                "Private full-stack build & automated commits." if r.get("private") else "GitHub repository."
-            )
-            l1, l2 = wrap_two_lines(desc)
-            cards.append(
-                {
-                    "title": name,
-                    "line1": l1,
-                    "line2": l2,
-                    "stats": f"★ {stars}   ⑂ {forks}   {commits} commits",
-                    "lang": lang,
-                    "lang_label": "Jupyter" if lang == "Jupyter Notebook" else lang,
-                    "private": bool(r.get("private")),
-                    "image_uri": data["eval_thumb_uri"] if name == "Syght" else None,
-                    "thumb_kind": "private" if r.get("private") else "metro",
-                    "url": None if r.get("private") else r.get("html_url"),
-                }
-            )
-        return cards
-
-    repos_by_name = {r["name"]: r for r in repos}
-    syght = repos_by_name.get("Syght", {})
-    syght_stars = int(syght.get("stargazers_count", 0))
-    syght_forks = int(syght.get("forks_count", 0))
-    syght_commits = data["repo_commit_counts"].get("Syght", 0)
+    details = data["repo_details"]
     priv_total = data["contributions"]["all_time_private"]
 
-    return [
-        {
-            "title": "Syght",
-            "line1": "Healthcare fraud-risk ML platform",
-            "line2": "with LightGBM, SHAP & FastAPI.",
-            "stats": f"★ {syght_stars}   ⑂ {syght_forks}   {syght_commits} commits",
-            "lang": "Python",
-            "lang_label": "Python",
-            "private": False,
-            "image_uri": data["eval_thumb_uri"],
-            "thumb_kind": "fastapi",
-            "url": f"https://github.com/{USERNAME}/Syght",
-        },
-        {
-            "title": "Syght · FastAPI",
-            "line1": "Sub-5ms pre-auth claim gateway,",
-            "line2": "58 forensic features & REST API.",
-            "stats": "backend/   12 models",
-            "lang": "Python",
-            "lang_label": "FastAPI",
-            "private": False,
-            "accent_override": "#0891b2",
-            "image_uri": None,
-            "thumb_kind": "fastapi",
-            "url": f"https://github.com/{USERNAME}/Syght/tree/main/backend",
-        },
-        {
-            "title": "Syght · React UI",
-            "line1": "React 19 + Vite Command Center,",
-            "line2": "Collusion Graph & Dataset Studio.",
-            "stats": "frontend/   React 19",
-            "lang": "JavaScript",
-            "lang_label": "JavaScript",
-            "private": False,
-            "image_uri": data["collusion_thumb_uri"],
-            "thumb_kind": "metro",
-            "url": f"https://github.com/{USERNAME}/Syght/tree/main/frontend",
-        },
-        {
-            "title": "Private Workspace",
-            "line1": "Web apps, bots, APIs & automation",
-            "line2": "built across private repositories.",
-            "stats": f"{priv_total:,} contribs   95.7%",
-            "lang": "Markdown",
-            "lang_label": "Full-Stack",
-            "private": True,
-            "accent_override": "#d29922",
-            "icon_fg_override": "#1f2328",
-            "image_uri": None,
-            "thumb_kind": "private",
-            "url": f"https://github.com/{USERNAME}",
-        },
-    ]
+    # Sort projects: real projects first, then profile repo; ordered by commits & pushed_at
+    ranked = sorted(
+        repos,
+        key=lambda r: (
+            0 if r["name"] == USERNAME else 1,
+            int(r.get("stargazers_count", 0)),
+            data["repo_commit_counts"].get(r["name"], 0),
+            r.get("pushed_at", ""),
+        ),
+        reverse=True,
+    )
+
+    project_repos = [r for r in ranked if r["name"] != USERNAME]
+    profile_repo = next((r for r in ranked if r["name"] == USERNAME), None)
+
+    cards: list[dict[str, Any]] = []
+    # Cap at up to 7 project repos + Private Workspace/profile card so grid stays crisp (max 8 cards)
+    for r in project_repos[:7]:
+        name = r["name"]
+        lang = r.get("language") or "Markdown"
+        commits = data["repo_commit_counts"].get(name, 0)
+        stars = int(r.get("stargazers_count", 0))
+        forks = int(r.get("forks_count", 0))
+        d = details.get(name, {})
+        l1, l2 = wrap_two_lines(d.get("summary") or r.get("description") or "")
+        disp_lang = "Jupyter" if lang == "Jupyter Notebook" else lang
+
+        cards.append(
+            {
+                "title": name,
+                "line1": l1,
+                "line2": l2,
+                "stats": f"★ {stars}   ⑂ {forks}   {commits:,} commits",
+                "lang": lang,
+                "lang_label": disp_lang,
+                "private": bool(r.get("private")),
+                "image_dark": d.get("thumb_dark"),
+                "image_light": d.get("thumb_light"),
+                "tags": d.get("tags") or [],
+                "homepage": d.get("homepage") or "",
+                "thumb_kind": "private" if r.get("private") else "metro",
+                "url": None if r.get("private") else r.get("html_url"),
+            }
+        )
+
+    # Add profile hub card if <= 2 project repos so user sees all real public repos + Private Workspace (4 total)
+    if len(cards) <= 2 and profile_repo is not None:
+        stars = int(profile_repo.get("stargazers_count", 0))
+        forks = int(profile_repo.get("forks_count", 0))
+        commits = data["repo_commit_counts"].get(USERNAME, 0)
+        cards.append(
+            {
+                "title": USERNAME,
+                "line1": "Auto-updating Commit Metro hub &",
+                "line2": "multi-year GitHub activity engine.",
+                "stats": f"★ {stars}   ⑂ {forks}   {commits:,} commits",
+                "lang": profile_repo.get("language") or "Python",
+                "lang_label": "Auto-Sync",
+                "private": False,
+                "tags": ["Python", "Actions"],
+                "homepage": f"github.com/{USERNAME}",
+                "thumb_kind": "metro",
+                "url": profile_repo.get("html_url"),
+            }
+        )
+
+    # If unauthenticated and odd count (or <=3 cards), append Private Workspace card to keep clean 2-column grid
+    if not data["authenticated"] and (len(cards) % 2 == 1 or len(cards) < 4) and priv_total > 0:
+        c_stats = data["contributions"]
+        priv_pct = round(priv_total / max(1, c_stats["all_time_total"]) * 100, 1)
+        prev_yr = c_stats["prev_year"]
+        cur_yr = c_stats["current_year"]
+        p_prev = c_stats["per_year_private"].get(prev_yr, 0)
+        p_cur = c_stats["per_year_private"].get(cur_yr, 0)
+        fmt_k = lambda n: f"{n / 1000:.1f}k" if n >= 1000 else str(n)
+        cards.append(
+            {
+                "title": "Private Workspace",
+                "line1": "Web apps, bots, APIs & automation",
+                "line2": "built across private repositories.",
+                "stats": f"{priv_total:,} contribs   {priv_pct}%",
+                "priv_pct": priv_pct,
+                "priv_sub": f"{prev_yr}: {fmt_k(p_prev)} · {cur_yr}: {fmt_k(p_cur)}",
+                "lang": "Markdown",
+                "lang_label": "Full-Stack",
+                "private": True,
+                "accent_override": "#d29922",
+                "icon_fg_override": "#1f2328",
+                "thumb_kind": "private",
+                "url": f"https://github.com/{USERNAME}",
+            }
+        )
+
+    # Ensure even card count for 2-column pairing if needed
+    if len(cards) % 2 == 1 and profile_repo is not None and all(c["title"] != USERNAME for c in cards):
+        stars = int(profile_repo.get("stargazers_count", 0))
+        forks = int(profile_repo.get("forks_count", 0))
+        commits = data["repo_commit_counts"].get(USERNAME, 0)
+        cards.append(
+            {
+                "title": USERNAME,
+                "line1": "Auto-updating Commit Metro hub &",
+                "line2": "multi-year GitHub activity engine.",
+                "stats": f"★ {stars}   ⑂ {forks}   {commits:,} commits",
+                "lang": profile_repo.get("language") or "Python",
+                "lang_label": "Auto-Sync",
+                "private": False,
+                "tags": ["Python", "Actions"],
+                "homepage": f"github.com/{USERNAME}",
+                "thumb_kind": "metro",
+                "url": profile_repo.get("html_url"),
+            }
+        )
+
+    return cards[:8]
 
 
 def build_readme_cards_block(cards: list[dict[str, Any]]) -> str:
@@ -1557,8 +1793,12 @@ def update_readme_cards(readme_path: Path, cards: list[dict[str, Any]]) -> None:
     readme_path.write_text(updated, encoding="utf-8")
 
 
-def write_assets(data: dict[str, Any], out_dir: Path, readme_path: Path | None = None) -> None:
+def write_assets(data: dict[str, Any], out_dir: Path, readme_path: Path | None = None) -> list[dict[str, Any]]:
     out_dir.mkdir(parents=True, exist_ok=True)
+    # Remove any stale station cards before writing fresh ones
+    for old in out_dir.glob("metro-card-*.svg"):
+        old.unlink()
+
     cards = build_station_cards(data)
 
     for mode in ("dark", "light"):
@@ -1576,6 +1816,7 @@ def write_assets(data: dict[str, Any], out_dir: Path, readme_path: Path | None =
 
     if readme_path is not None:
         update_readme_cards(readme_path, cards)
+    return cards
 
 
 def main() -> None:
@@ -1593,7 +1834,7 @@ def main() -> None:
 
     snap_path = Path(args.snapshot) if args.snapshot else None
     data = fetch_github_data(args.username, token=args.token, snapshot_path=snap_path)
-    write_assets(
+    cards = write_assets(
         data,
         Path(args.out_dir),
         readme_path=Path("README.md") if args.update_readme else None,
@@ -1602,8 +1843,8 @@ def main() -> None:
     priv_txt = f", {data['private_repos']} private repos" if data["private_repos"] is not None else ""
     print(
         f"Generated Commit Metro SVGs in {args.out_dir}/ for @{args.username} "
-        f"(auth={data['authenticated']}{priv_txt}, total={c['all_time_total']:,}, "
-        f"private={c['all_time_private']:,}, public={c['all_time_public']:,})."
+        f"(repos={len(data['repos'])}, cards={len(cards)}, auth={data['authenticated']}{priv_txt}, "
+        f"total={c['all_time_total']:,}, private={c['all_time_private']:,}, public={c['all_time_public']:,})."
     )
 
 

@@ -2,7 +2,14 @@ name: Update Commit Metro
 
 on:
   schedule:
-    - cron: "0 0 * * *"
+    # Auto-scan public/private repos, project details, and commits every 2 hours
+    - cron: "0 */2 * * *"
+  push:
+    branches:
+      - main
+    paths:
+      - "scripts/generate_metro.py"
+      - ".github/workflows/update-metro.yml"
   workflow_dispatch:
 
 permissions:
@@ -23,18 +30,17 @@ jobs:
       - name: Install dependencies
         run: pip install pillow
 
-      # Add a Personal Access Token (repo + read:user scopes) as repository secret
-      # GH_TOKEN in Settings -> Secrets and variables -> Actions to include private
-      # repo counts, private repo names, and private commits in your Commit Metro.
-      - name: Generate Commit Metro SVGs
+      # Uses GH_TOKEN (if configured as a repo secret) for private repos, or
+      # GITHUB_TOKEN (1,000 req/hr) to auto-scan all public repositories & commits.
+      - name: Scan repositories & generate Commit Metro SVGs
         env:
           GH_TOKEN: ${{ secrets.GH_TOKEN || secrets.GITHUB_TOKEN }}
         run: python scripts/generate_metro.py --username toffee4u --out-dir assets --update-readme
 
-      - name: Commit updated assets
+      - name: Commit and push updated Commit Metro
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add assets/ README.md
-          git diff --staged --quiet || git commit -m "chore: refresh Commit Metro SVG cards"
+          git add -A assets/ README.md
+          git diff --staged --quiet || git commit -m "chore: auto-sync Commit Metro repos & activity"
           git push
